@@ -198,3 +198,17 @@ h1,.sub,.kv,.pill{overflow-wrap:anywhere}
 .entry>.card::after{content:'⌄';position:absolute;right:14px;top:50%;transform:translateY(-60%);color:var(--mute);font-size:20px}
 .entry.open>.card::after{content:'⌃';transform:translateY(-30%)}
 .sub a{color:inherit}
+
+/* ---------- Day picker, folding goals, category recap ---------- */
+button.day{width:100%;min-width:0}
+.day:disabled{opacity:.4;cursor:default}
+.day.sel:not(.today){box-shadow:0 0 0 2px #9B7CF0}
+.day.today:not(.sel){opacity:.6}
+.fold{font-weight:500;min-height:44px;font-family:inherit}
+.numbers{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.numbers .kv{margin-top:0}
+
+/* category dropdown */
+.pick{position:relative;margin:10px 0 16px}
+.pick select{padding-right:44px;font-weight:500;min-height:48px}
+.pick::after{content:'⌄';position:absolute;right:18px;top:45%;transform:translateY(-50%);pointer-events:none}

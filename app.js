@@ -17,11 +17,11 @@ const CATS = {
   games:    { name:'Games', one:'Game', color:'--sage', shape:'pad', stages:['Wishlist','Playing','Finished','Dropped'], rate:['⭐','Your rating'],
               fields:[f('genre','Genre','select',GAME_G), f('review','Review','area'), f('platform','Platform')] },
   crafts:   { name:'Crafts', one:'Craft', color:'--peach', shape:'yarn', stages:['Wishlist','Making','Finished','Paused'], rate:['🩷','How happy are you with it?'], captions:true,
-              fields:[f('taken','How long it took')] },
+              fields:[f('caption','Short caption','area'), f('taken','How long it took')] },
   cooking:  { name:'Cooking', one:'Dish', color:'--peach', shape:'pot', stages:['Wishlist','Cooked'], rate:['🩷','How delicious was it?'],
-              fields:[f('ingredients','Ingredients','area'), f('difficulty','Difficulty','select',['Easy','Medium','Hard']), f('again','Cook again?','yn')] },
+              fields:[f('caption','Short caption','area'), f('ingredients','Ingredients','area'), f('difficulty','Difficulty','select',['Easy','Medium','Hard']), f('again','Cook again?','yn')] },
   workouts: { name:'Workouts', one:'Workout', color:'--sage', shape:'bell', stages:['Done'], rate:['🔥','How hard was it to finish?'],
-              fields:[f('sport','Sport'), f('minutes','Duration (minutes)','number'), f('km','Distance (km)','number'), f('who','Who with')] },
+              fields:[f('caption','Short caption','area'), f('sport','Sport'), f('minutes','Duration (minutes)','number'), f('km','Distance (km)','number'), f('who','Who with')] },
   music:    { name:'Music', one:'Song', color:'--lilac', shape:'note', stages:['Listened'], rate:['⭐','Your rating'],
               fields:[f('artist','Artist'), f('album','Album'), f('genre','Genre','select',MUSIC_G), f('review','Review','area')] },
   outings:  { name:'Outings', one:'Outing', color:'--pink', shape:'ticket', stages:['Wishlist','Done'], rate:['🩷','How much did you enjoy it?'],
@@ -127,6 +127,10 @@ const tx = (store, mode, fn) => new Promise((ok, no) => {
 let entries = [], goals = [], userName = '', lastBackup = 0;
 async function reload() {
   entries = (await tx('entries','readonly', s => s.getAll())).sort((a,b) => b.date.localeCompare(a.date) || b.created - a.created);
+  for (const e of entries) if (e.notes) {
+    const key = CATS[e.cat].fields.some(x => x.key === 'review') ? 'review' : 'caption';
+    e[key] = [e[key], e.notes].filter(Boolean).join('\n'); delete e.notes;
+  }
   goals = (await tx('meta','readonly', s => s.get('goals'))) || [];
   userName = (await tx('meta','readonly', s => s.get('name'))) || '';
   lastBackup = (await tx('meta','readonly', s => s.get('lastBackup'))) || 0;
@@ -141,7 +145,7 @@ const marks = e => e.rating ? CATS[e.cat].rate[0].repeat(e.rating) : '';
 const card = e => `<button class="card" data-entry="${esc(e.id)}">${thumb(e)}<div><div class="t">${e.fav ? '💝 ' : ''}${esc(title(e))}</div><div class="m">${esc(CATS[e.cat].one)} · ${esc(e.stage)} · ${shortDate(e.date)}</div><div class="m">${marks(e)} ${esc((e.vibes||[]).join(''))}</div></div></button>`;
 function entryBody(e) {
   const photos = (e.photos||[]).map(p => `<img class="big" src="${esc(p.data)}" alt="">${p.caption ? `<div class="sub">${esc(p.caption)}</div>` : ''}`).join('');
-  const rows = [...CATS[e.cat].fields.filter(x => x.key !== 'season'), f('notes','Notes')].filter(x => e[x.key])
+  const rows = [...CATS[e.cat].fields.filter(x => x.key !== 'season')].filter(x => e[x.key])
     .map(x => `<div class="kv"><small>${x.label}</small>${esc(e[x.key])}</div>`).join('');
   return photos + rows;
 }
@@ -180,7 +184,7 @@ function wireExpand() {
     await tx('entries','readwrite', s => s.delete(e.id)); await reload(); state.open = null; refreshList();
   });
 }
-function backHome(id) { state.open = id; go('home'); $('.entry.open', view)?.scrollIntoView({ block:'center', behavior:'instant' }); }
+function backHome(id) { const e = entries.find(x => x.id === id); if (e && DONE.includes(e.stage)) state.day = e.date; state.open = id; go('home'); $('.entry.open', view)?.scrollIntoView({ block:'center', behavior:'instant' }); }
 const empty = msg => `<div class="empty">${blob('star', deeper['--lilac'])}${msg}</div>`;
 
 /* ---------- Periods ---------- */
@@ -211,9 +215,30 @@ function collage(items) {
   return { shots, more, cols, gap, size };
 }
 
+/* ---------- Recap wording and per-category numbers ---------- */
+const recapName = cat => `${userName ? userName + '’s' : 'My'} ${cat === 'all' ? 'Seeker' : { books:'book', movies:'movie', tv:'TV', games:'game', crafts:'craft', cooking:'cooking', workouts:'workout', music:'music', outings:'outing' }[cat]} recap`;
+function catStats(cat, items) {
+  const out = [], rated = items.filter(e => e.rating), total = key => items.reduce((n,e) => n + (Number(e[key]) || 0), 0);
+  const top = key => tally(items.map(e => e[key])).slice(0,3).map(([k,n]) => `${k} (${n})`).join(', ');
+  const add = (label, value) => { if (value) out.push([label, String(value)]); };
+  if (rated.length) add(cat === 'workouts' ? 'Average difficulty' : 'Average rating', `${(rated.reduce((n,e) => n + e.rating, 0) / rated.length).toFixed(1)} ${CATS[cat].rate[0]}`);
+  add('Top genres', top('genre'));
+  if (cat === 'books') add('Pages read', total('pages'));
+  if (cat === 'movies') { add('Cinema trips', items.filter(e => e.where === 'Cinema').length); add('Rewatches', items.filter(e => e.rewatch === 'Yes').length); }
+  if (cat === 'tv') add('Rewatches', items.filter(e => e.rewatch === 'Yes').length);
+  if (cat === 'games') add('Platforms', top('platform'));
+  if (cat === 'cooking') add('Would cook again', items.filter(e => e.again === 'Yes').length);
+  if (cat === 'workouts') { add('Minutes', total('minutes')); add('Kilometres', +total('km').toFixed(1)); add('Sports', top('sport')); }
+  if (cat === 'music') add('Top artists', top('artist'));
+  if (cat === 'outings') add('Kinds', top('type'));
+  return out.slice(0,4);
+}
+
+const catSelect = (all, cat) => `<div class="pick"><select id="catpick" aria-label="Category">${[['all',{name:all}], ...Object.entries(CATS)].map(([k,c]) => `<option value="${k}" ${k===cat?'selected':''}>${c.name}</option>`).join('')}</select></div>`;
+
 /* ---------- Screens ---------- */
 const view = $('#view');
-let state = { screen:'home', lib:{ cat:'all', wish:false, fav:false }, recap:{ kind:'month', offset:0 }, stats:{ kind:'year' } };
+let state = { screen:'home', lib:{ cat:'all', wish:false, fav:false }, recap:{ kind:'month', offset:0, cat:'all', style:'summary' }, stats:{ kind:'year' } };
 let formStart = '';
 const unsaved = () => state.screen === 'form' && JSON.stringify(state.draft) !== formStart;
 const mayLeave = () => !unsaved() || confirm('Leave without saving? What you typed will be lost.');
@@ -228,6 +253,8 @@ const click = (sel, fn) => $$(sel, view).forEach(el => el.onclick = () => fn(el)
 const periodChips = cur => `<div class="chips" style="margin-top:14px">${['week','month','year'].map(k => `<button class="chip ${k===cur?'on':''}" data-kind="${k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`;
 
 const MONTH = 30 * 864e5;
+let goalsShut = false;
+try { goalsShut = localStorage.getItem('seeker-goals-shut') === '1'; } catch {}
 const backupDue = () => { const real = entries.filter(e => !e.sample); return real.length > 0 && Date.now() - (lastBackup || Math.min(...real.map(e => e.created || Date.now()))) > MONTH; };
 async function removeSamples() { await tx('entries','readwrite', s => entries.filter(e => e.sample).forEach(e => s.delete(e.id))); await reload(); toast('Samples removed'); go('home'); }
 
@@ -237,19 +264,23 @@ const SCREENS = {
     const week = [...Array(7)].map((_,i) => addDays(start,i));
     const logged = new Set(entries.filter(e => DONE.includes(e.stage)).map(e => e.date));
     const doing = entries.filter(e => DOING.includes(e.stage));
-    const recent = entries.filter(e => DONE.includes(e.stage)).slice(0,4);
+    const todayKey = iso(today), picked = state.day && state.day <= todayKey ? state.day : todayKey;
+    const finds = entries.filter(e => DONE.includes(e.stage) && e.date === picked);
+    const dayName = nice(parse(picked), { weekday:'long' });
     const count = period('week').items.length;
     view.innerHTML = `
       <div class="head"><div><h1>Hi, ${esc(userName || 'Seeker')}!</h1><div class="sub">${nice(today, { weekday:'long', day:'numeric', month:'long' })}</div></div>
         <button class="round" id="settings" aria-label="Settings">⚙️</button></div>
       ${entries.some(e => e.sample) ? '<button class="notice" id="nosamples">Sample entries are showing. Tap to remove them.</button>' : ''}
       ${backupDue() ? '<button class="notice" id="backupnow">It has been a while. Tap to save a backup.</button>' : ''}
-      <div class="week">${week.map(d => `<div class="day ${iso(d)===iso(today)?'today':''} ${logged.has(iso(d))?'has':''}">${nice(d,{weekday:'narrow'})}<b>${d.getDate()}</b><i></i></div>`).join('')}</div>
+      <div class="week">${week.map(d => `<button class="day ${iso(d)===todayKey?'today':''} ${iso(d)===picked?'sel':''} ${logged.has(iso(d))?'has':''}" data-day="${iso(d)}" aria-pressed="${iso(d)===picked}" aria-label="${nice(d,{weekday:'long',day:'numeric',month:'long'})}" ${iso(d)>todayKey?'disabled':''}>${nice(d,{weekday:'narrow'})}<b>${d.getDate()}</b><i></i></button>`).join('')}</div>
       <div class="hero"><div><b>${count ? `${count} thing${count>1?'s':''} this week` : 'A fresh week!'}</b><div style="font-size:14px;margin-top:4px">${esc(topVibes(period('week').items).join(' ')) || 'What will you find?'}</div></div>${blob('star', deeper['--butter'])}</div>
       ${doing.length ? `<h2>In progress</h2>${doing.map(expandable).join('')}` : ''}
-      <div class="head"><h2>Goals</h2><button class="chip" id="goals">${goals.length ? 'Edit' : '＋ Add a goal'}</button></div>
-      ${goals.length ? goals.map(goalProgress).map(g => `<div class="bar"><span>${CATS[g.cat].name}</span><span><i style="width:${Math.min(100, g.done/g.target*100)}%;background:${barFill(deeper[CATS[g.cat].color])}"></i></span><span>${g.done}/${g.target}</span></div><div class="sub" style="margin:-4px 0 10px">this ${g.period}</div>`).join('') : '<div class="sub">No goals yet.</div>'}
-      <h2>Lately</h2>${recent.length ? recent.map(expandable).join('') : empty(entries.some(e => e.stage === 'Wishlist') ? 'Nothing finished yet.<br>Your wishlist is in Library.' : 'Nothing logged yet.<br>Tap ＋ to add your first memory.')}`;
+      <div class="head"><h2><button id="goaltoggle" class="fold" aria-expanded="${!goalsShut}">Goals ${goalsShut ? '⌄' : '⌃'}</button></h2><button class="chip" id="goals">${goals.length ? 'Edit' : '＋ Add a goal'}</button></div>
+      ${goalsShut ? '' : goals.length ? goals.map(goalProgress).map(g => `<div class="bar"><span>${CATS[g.cat].name}</span><span><i style="width:${Math.min(100, g.done/g.target*100)}%;background:${barFill(deeper[CATS[g.cat].color])}"></i></span><span>${g.done}/${g.target}</span></div><div class="sub" style="margin:-4px 0 10px">this ${g.period}</div>`).join('') : '<div class="sub">No goals yet.</div>'}
+      <h2>${picked === todayKey ? "Today's" : dayName + "'s"} finds</h2>${finds.length ? finds.map(expandable).join('') : empty(picked === todayKey ? 'Nothing logged today yet.<br>Tap ＋ to add a memory.' : `Nothing logged on ${dayName}.`)}`;
+    click('[data-day]', el => { state.day = el.dataset.day; state.open = null; refreshList(); });
+    $('#goaltoggle').onclick = () => { goalsShut = !goalsShut; try { localStorage.setItem('seeker-goals-shut', goalsShut ? '1' : ''); } catch {} refreshList(); };
     $('#settings').onclick = () => go('settings');
     if ($('#nosamples')) $('#nosamples').onclick = removeSamples;
     if ($('#backupnow')) $('#backupnow').onclick = async () => { await exportBackup(); refreshList(); };
@@ -286,33 +317,44 @@ const SCREENS = {
     const list = entries.filter(e => (cat === 'all' || e.cat === cat) && (fav ? e.fav : (e.stage === 'Wishlist') === wish));
     view.innerHTML = `<h1>${fav ? 'Favourites' : wish ? 'Wishlist' : 'Library'}</h1>
       <div class="chips" style="margin-top:14px"><button class="chip ${!wish&&!fav?'on':''}" data-wish="0">My log</button><button class="chip ${wish?'on':''}" data-wish="1">Wishlist</button><button class="chip ${fav?'on':''}" data-wish="f">💝 Favourites</button></div>
-      <div class="chips" style="margin:8px 0 16px">${[['all',{name:'All'}], ...Object.entries(CATS)].map(([k,c]) => `<button class="chip ${k===cat?'on':''}" data-f="${k}">${c.name}</button>`).join('')}</div>
+      ${catSelect('All categories', cat)}
       ${list.length ? list.map(expandable).join('') : empty(fav ? 'Tap 🤍 Favourite on an entry to keep it here.' : wish ? 'Nothing on your wishlist yet.' : 'Nothing here yet.')}`;
-    if (scrolled.length === 2) $$('.chips', view).forEach((el,i) => el.scrollLeft = scrolled[i]);
+    $$('.chips', view).forEach((el,i) => el.scrollLeft = scrolled[i]);
     click('[data-wish]', el => { state.lib.wish = el.dataset.wish === '1'; state.lib.fav = el.dataset.wish === 'f'; SCREENS.library(); });
-    click('[data-f]', el => { state.lib.cat = el.dataset.f; SCREENS.library(); });
+    $('#catpick').onchange = e => { state.lib.cat = e.target.value; SCREENS.library(); };
     wireExpand();
   },
 
   recap() {
-    const { kind, offset } = state.recap, p = period(kind, offset), top = best(p.items), vibes = topVibes(p.items);
+    const { kind, offset, cat, style } = state.recap, whole = period(kind, offset);
+    const p = cat === 'all' ? whole : { label: whole.label, items: whole.items.filter(e => e.cat === cat) };
+    const top = best(p.items), vibes = topVibes(p.items), numbers = cat === 'all' ? [] : catStats(cat, p.items);
+    const scrolled = $$('.chips', view).map(el => el.scrollLeft);
     const counts = tally(p.items.map(e => e.cat));
     const { shots, more, cols } = collage(p.items);
+    const calendar = style === 'calendar';
     view.innerHTML = `<h1>Recap</h1>${periodChips(kind)}
+      ${catSelect('Everything', cat)}
+      <div class="chips">${[['summary','Summary'],['calendar','Calendar']].map(([k,n]) => `<button class="chip ${k===style?'on':''}" data-style="${k}">${n}</button>`).join('')}</div>
       <div class="arrows"><button class="round" id="prev" aria-label="Previous">‹</button><span>${p.label}</span><button class="round" id="next" aria-label="Next" ${offset >= 0 ? 'disabled' : ''}>›</button></div>
-      ${!p.items.length ? empty('No memories in this one yet.') : `
-      <div class="snap"><b>SEEKER</b><h1>${p.label}</h1>
+      ${!p.items.length ? empty(cat === 'all' ? 'No memories in this one yet.' : `No ${noun(cat, 2)} in this one yet.`) : calendar ? '<div id="out"></div>' : `
+      <div class="snap"><b>${esc(recapName(cat))}</b><h1>${p.label}</h1>
         <div class="collage" style="--cols:${cols}">${shots.map(e => cover(e) ? `<img src="${esc(cover(e))}" alt="">` : `<span style="background:var(${CATS[e.cat].color})">${blob(CATS[e.cat].shape, deeper[CATS[e.cat].color])}</span>`).join('')}${more ? `<span class="more">+${more}</span>` : ''}</div>
-        <h2 style="margin-top:0">${p.items.length} thing${p.items.length>1?'s':''} logged</h2>
-        ${counts.map(([k,n]) => `<span class="pill" style="color:${textFor(k)}">${n} ${noun(k,n)}</span>`).join('')}
+        <h2 style="margin-top:0">${p.items.length} ${cat === 'all' ? `thing${p.items.length>1?'s':''}` : noun(cat, p.items.length)} logged</h2>
+        ${cat === 'all' ? counts.map(([k,n]) => `<span class="pill" style="color:${textFor(k)}">${n} ${noun(k,n)}</span>`).join('')
+          : `<div class="numbers">${numbers.map(([label, value]) => `<div class="kv"><small>${label}</small>${esc(value)}</div>`).join('')}</div>`}
         ${top ? `<div class="kv"><small>Favourite</small>${esc(title(top))} ${marks(top)}</div>` : ''}
         ${vibes.length ? `<div class="kv"><small>Top vibes</small><span style="font-size:28px">${esc(vibes.join(' '))}</span></div>` : ''}
       </div>
       <button class="btn" id="make">Make shareable image</button><div id="out"></div>`}`;
-    click('[data-kind]', el => { state.recap = { kind: el.dataset.kind, offset:0 }; SCREENS.recap(); });
+    $$('.chips', view).forEach((el,i) => el.scrollLeft = scrolled[i]);
+    $('#catpick').onchange = e => { state.recap.cat = e.target.value; SCREENS.recap(); };
+    click('[data-kind]', el => { state.recap = { ...state.recap, kind: el.dataset.kind, offset:0 }; SCREENS.recap(); });
     $('#prev').onclick = () => { state.recap.offset--; SCREENS.recap(); };
     $('#next').onclick = () => { state.recap.offset++; SCREENS.recap(); };
-    if ($('#make')) $('#make').onclick = () => shareImage(p, counts, top, vibes);
+    if ($('#make')) $('#make').onclick = () => shareImage(p, counts, top, vibes, cat, numbers);
+    click('[data-style]', el => { state.recap.style = el.dataset.style; SCREENS.recap(); });
+    if (calendar && p.items.length) calendarImage(p, counts, cat, kind, offset);
   },
 
   stats() {
@@ -369,10 +411,10 @@ const SCREENS = {
       <h2>Try it out</h2><div class="sub">Sample entries are made up, so you can see how recaps and stats look.</div>
       <button class="btn light" id="sample">${samples ? 'Remove sample entries' : 'Add sample entries'}</button>
       <h2>Your privacy</h2><div class="kv">Your entries, photos and goals are stored in this browser on this phone. Seeker has no accounts, ads or tracking.
-Some things do go online: the app is downloaded from its web host, fonts come from Google, and "Fill in details" sends the title you type to Open Library, TVmaze or Apple and fetches their pictures. Those services can see your phone's internet address.
+Some things do go online: the app is downloaded from its web host, fonts come from Google, and "Fill in details" sends the title you type to Open Library, TVmaze, Apple or Wikipedia and fetches their pictures. Those services can see your phone's internet address.
 A backup file is not locked with a password, so keep it somewhere private. Before sharing a recap, check you're happy for people to see its photos.</div>
       <button class="btn light" id="wipe">Delete all my data</button>
-      <h2>Credits</h2><div class="sub">Books from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. TV from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>. Songs from the iTunes Search API. Covers and artwork belong to their owners.</div>`;
+      <h2>Credits</h2><div class="sub">Books from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. TV from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>. Songs from the iTunes Search API. Films from <a href="https://en.wikipedia.org" target="_blank" rel="noopener">Wikipedia</a>. Covers and artwork belong to their owners.</div>`;
     $('#wipe').onclick = async () => {
       if (!confirm('Delete every entry, photo, goal and your name from this phone? This cannot be undone. Export a backup first if you want to keep them.')) return;
       await tx('entries','readwrite', s => s.clear()); await tx('meta','readwrite', s => s.clear());
@@ -394,10 +436,14 @@ A backup file is not locked with a password, so keep it somewhere private. Befor
 /* ---------- Entry form ---------- */
 function newDraft(cat) {
   const c = CATS[cat];
-  return { id: uid(), cat, title:'', stage: c.stages.find(s => DONE.includes(s)), date: iso(new Date()), rating:0, vibes:[], photos:[], notes:'', created: Date.now() };
+  return { id: uid(), cat, title:'', stage: c.stages.find(s => DONE.includes(s)), date: iso(new Date()), rating:0, vibes:[], photos:[], created: Date.now() };
 }
-const PROVIDER = { books:'Open Library', tv:'TVmaze', music:'Apple' };
+const PROVIDER = { movies:'Wikipedia', books:'Open Library', tv:'TVmaze', music:'Apple' };
 const SEARCH = {
+  movies: async q => Object.values((await getJSON(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=8&prop=pageimages|description&piprop=thumbnail&pithumbsize=500&pilicense=any&gsrsearch=${q}%20film`)).query?.pages || {})
+    .filter(x => /\bfilm\b/i.test(x.description || '') && !/soundtrack|score|franchise|series/i.test(`${x.title} ${x.description}`))
+    .sort((a,b) => a.index - b.index).slice(0,5)
+    .map(x => ({ title: x.title.replace(/ \((\d{4} )?([\w-]+ )?film\)$/i, ''), note: x.description, image: x.thumbnail?.source })),
   books: async q => (await getJSON(`https://openlibrary.org/search.json?limit=5&fields=title,author_name,cover_i,number_of_pages_median&q=${q}`)).docs
     .map(d => ({ title:d.title, author:d.author_name?.[0], pages:d.number_of_pages_median, image: d.cover_i && `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` })),
   tv: async q => (await getJSON(`https://api.tvmaze.com/search/shows?q=${q}`)).slice(0,5)
@@ -421,18 +467,17 @@ function renderForm() {
     <div class="head"><button class="round" id="back" aria-label="Back">←</button><span class="pill" style="background:var(${c.color})">${c.one}</span></div>
     <div class="formbuddy">${blob(c.shape, deeper[c.color])}</div>
     <label>Title</label><input data-k="title" value="${esc(d.title)}" placeholder="What was it?">
-    ${SEARCH[d.cat] ? `<button type="button" class="chip" id="find" style="margin-top:8px">🔎 Fill in details</button><div class="sub">Sends the title you typed to ${PROVIDER[d.cat]}.</div><div class="results" id="results"></div>` : ['movies','games'].includes(d.cat) ? '<div class="sub">No auto-fill for this one yet. Add your own picture below.</div>' : ''}
+    ${SEARCH[d.cat] ? `<button type="button" class="chip" id="find" style="margin-top:8px">🔎 Fill in details</button><div class="sub">Sends the title you typed to ${PROVIDER[d.cat]}.</div><div class="results" id="results"></div>` : d.cat === 'games' ? '<div class="sub">No auto-fill for this one yet. Add your own picture below.</div>' : ''}
     <label>Photos <em>optional</em></label>
     <div class="photos">${d.photos.map((p,i) => `<div class="photo"><img src="${esc(p.data)}" alt="">${c.captions ? `<input data-cap="${i}" value="${esc(p.caption)}" placeholder="Caption">` : ''}<button type="button" data-rmp="${i}">Remove</button></div>`).join('')}
       <label class="addphoto" aria-label="Add photo">📷<input id="file" type="file" accept="image/*" multiple hidden></label></div>
     ${c.stages.length > 1 ? `<label>Stage</label><div class="chips wrap">${c.stages.map(s => `<button type="button" class="chip ${s===d.stage?'on':''}" data-stage="${s}">${s}</button>`).join('')}</div>` : ''}
-    <label>${dateLabel}</label><input type="date" data-k="date" value="${d.date}" ${d.stage !== 'Wishlist' ? `max="${iso(new Date())}"` : ''}>
+    <label>${dateLabel}</label><input type="date" data-k="date" value="${d.date}" max="${iso(new Date())}">
     ${d.stage !== 'Wishlist' ? `<label>${c.rate[1]}</label><div class="rate">${[1,2,3,4,5].map(n => `<button type="button" class="${n<=d.rating?'on':''}" data-rate="${n}" aria-label="${n} of 5">${c.rate[0]}</button>`).join('')}</div>` : ''}
     <label>Vibe <em>up to three</em></label>
     <div class="vibes">${[...new Set([...d.vibes, ...VIBES.slice(0,11)])].map(v => `<button type="button" class="${d.vibes.includes(v)?'on':''}" data-vibe="${esc(v)}">${esc(v)}</button>`).join('')}</div>
     <input id="anyvibe" placeholder="Or type any emoji from your keyboard 😊" autocomplete="off" style="margin-top:10px">
     ${c.fields.map(field).join('')}
-    <label>Notes <em>optional</em></label><textarea data-k="notes">${esc(d.notes)}</textarea>
     <button class="btn" id="save">Save</button>`;
 
   const redraw = () => { const y = scrollY; renderForm(); scrollTo(0,y); };
@@ -466,9 +511,9 @@ function renderForm() {
     const box = $('#results'); box.textContent = 'Searching…';
     try {
       const found = await SEARCH[d.cat](encodeURIComponent(d.title.trim()));
-      box.innerHTML = found.length ? found.map((r,i) => `<button type="button" data-i="${i}">${r.image ? `<img src="${esc(r.image)}" alt="">` : ''}<span><b>${esc(r.title)}</b><br>${esc(r.author || r.artist || r.platform || '')}</span></button>`).join('') : 'No matches. You can fill it in yourself.';
+      box.innerHTML = found.length ? found.map((r,i) => `<button type="button" data-i="${i}">${r.image ? `<img src="${esc(r.image)}" alt="">` : ''}<span><b>${esc(r.title)}</b><br>${esc(r.author || r.artist || r.platform || r.note || '')}</span></button>`).join('') : 'No matches. You can fill it in yourself.';
       $$('[data-i]', box).forEach(el => el.onclick = async () => {
-        const { image, ...info } = found[el.dataset.i];
+        const { image, note, ...info } = found[el.dataset.i];
         box.textContent = 'Adding details…';
         for (const [k,v] of Object.entries(info)) if (v) d[k] = String(v);
         if (image && !d.photos.length) { try { const r = await fetch(image); if (!r.ok) throw 0; d.photos.push({ data: await shrink(await r.blob()), caption:'' }); } catch { toast("Couldn't get the cover. Add your own."); } }
@@ -479,7 +524,7 @@ function renderForm() {
   $('#save').onclick = async () => {
     if (!d.title.trim()) { const t = $('[data-k=title]', view); t.scrollIntoView({ block:'center' }); t.focus(); return toast('Give it a title first'); }
     if (!d.date) return toast('Pick a date');
-    if (d.stage !== 'Wishlist' && d.date > iso(new Date())) return toast("That date hasn't happened yet");
+    if (d.date > iso(new Date())) return toast("That date hasn't happened yet");
     d.title = d.title.trim(); delete d.sample;
     try { await tx('entries','readwrite', s => s.put(d)); } catch { return toast("Couldn't save. Storage may be full."); }
     await reload(); formStart = JSON.stringify(d);
@@ -501,10 +546,7 @@ async function shrink(file) {
 }
 
 /* ---------- Recap image (1080 x 1920, story sized) ---------- */
-async function shareImage(p, counts, top, vibes) {
-  $('#out').innerHTML = '<div class="sub">Making your image…</div>';
-  const { shots, more, cols, gap, size } = collage(p.items);
-  const used = Math.min(cols, shots.length + (more ? 1 : 0)), left = (1080 - used*size - (used-1)*gap) / 2;
+async function storyCanvas() {
   const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
   const g = c.getContext('2d'), font = (s,w=500) => g.font = `${w} ${s}px Outfit, -apple-system, sans-serif`;
   const box = (x,y,w,h,r,fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x,y,w,h,r); g.fill(); };
@@ -514,39 +556,126 @@ async function shareImage(p, counts, top, vibes) {
   stops.forEach((c,i) => sky.addColorStop([0,.55,1][i], c));
   const panelFill = isDark() ? '#2A2340' : '#fff';
   g.fillStyle = sky; g.fillRect(0,0,1080,1920);
-  g.fillStyle = css('--ink'); font(40); g.fillText('SEEKER', 70, 250); font(82); g.fillText(p.label, 70, 335);
-  for (let i = 0; i < shots.length; i++) {
-    const e = shots[i], s = size, x = left + (i%cols)*(s+gap), y = 370 + Math.floor(i/cols)*(s+gap);
-    g.save(); g.beginPath(); g.roundRect(x,y,s,s,s*.15); g.clip();
-    if (cover(e)) { const im = await loadImg(cover(e)), m = Math.min(im.width, im.height); g.drawImage(im, (im.width-m)/2, (im.height-m)/2, m, m, x, y, s, s); }
-    else {
-      g.fillStyle = panelFill; g.fillRect(x,y,s,s);
-      const svg = blob(CATS[e.cat].shape, deeper[CATS[e.cat].color]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"');
-      g.drawImage(await loadImg('data:image/svg+xml,' + encodeURIComponent(svg)), x+s/6, y+s/6, s*2/3, s*2/3);
-    }
+  /* an entry's photo, or its category character, cropped into a rounded tile */
+  const tile = async (e, x, y, w, h, r) => {
+    const im = cover(e) ? await loadImg(cover(e)) : await loadImg('data:image/svg+xml,' + encodeURIComponent(blob(CATS[e.cat].shape, deeper[CATS[e.cat].color]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"')));
+    g.save(); g.beginPath(); g.roundRect(x,y,w,h,r); g.clip();
+    if (cover(e)) { const k = Math.max(w/im.width, h/im.height), sw = w/k, sh = h/k; g.drawImage(im, (im.width-sw)/2, (im.height-sh)/2, sw, sh, x, y, w, h); }
+    else { g.fillStyle = panelFill; g.fillRect(x,y,w,h); const m = Math.min(w,h)*2/3; g.drawImage(im, x+(w-m)/2, y+(h-m)/2, m, m); }
     g.restore();
+  };
+  return { c, g, font, box, fit, panelFill, tile };
+}
+async function showImage(c, out) {
+  const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
+  if (!out.isConnected) return false;
+  out.innerHTML = `<img class="big" style="max-height:none" src="${c.toDataURL('image/png')}" alt="Recap image"><button class="btn" id="send">Share to story or chat</button>`;
+  $('#send').onclick = async () => { if (await saveFile(new File([png], 'seeker-recap.png', { type:'image/png' }))) celebrate('Memories shared!'); };
+  return true;
+}
+async function calendarImage(p, counts, cat, kind, offset) {
+  const out = $('#out');
+  out.innerHTML = '<div class="sub">Making your calendar…</div>';
+  const { c, g, font, box, fit, panelFill, tile } = await storyCanvas();
+  const now = new Date(), todayKey = iso(now), days = {};
+  // photos first, then favourites, so the best picture represents each day
+  for (const e of [...p.items].sort((a,b) => !!cover(b) - !!cover(a) || !!b.fav - !!a.fav)) (days[e.date] ||= []).push(e);
+  const faint = isDark() ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.55)';
+  const text = (t, x, y, size, color = css('--ink'), align = 'left') => { g.fillStyle = color; font(size); g.textAlign = align; g.fillText(t, x, y); g.textAlign = 'left'; };
+  text(recapName(cat), 70, 250, 40); text(p.label, 70, 335, 82);
+  let y;
+
+  if (kind === 'week') {
+    const start = addDays(monday(now), offset*7);
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(start, i), list = days[iso(d)] || [], top = 385 + i*172;
+      box(70, top, 940, 158, 36, list.length ? panelFill : faint);
+      text(nice(d, { weekday:'short' }).toUpperCase(), 135, top+56, 28, css('--mute'), 'center');
+      text(String(d.getDate()), 135, top+120, 58, css('--ink'), 'center');
+      const shown = list.slice(0, list.length > 5 ? 4 : 5);
+      for (let j = 0; j < shown.length; j++) await tile(shown[j], 210 + j*(list.length === 1 ? 0 : 144), top+14, 130, 130, 26);
+      if (list.length === 1) { font(38); text(fit(title(list[0]), 620), 362, top+92, 38); }
+      if (list.length > 5) text(`+${list.length-4}`, 850, top+94, 44);
+    }
+    y = 385 + 7*172 + 60;
+  } else if (kind === 'month') {
+    const first = new Date(now.getFullYear(), now.getMonth()+offset, 1), count = new Date(first.getFullYear(), first.getMonth()+1, 0).getDate();
+    const lead = (first.getDay()+6) % 7, w = 126, gap = 9.66, h = 166;
+    ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach((n,i) => text(n, 70 + i*(w+gap) + w/2, 420, 30, css('--mute'), 'center'));
+    for (let n = 1; n <= count; n++) {
+      const slot = lead + n - 1, x = 70 + (slot%7)*(w+gap), top = 445 + Math.floor(slot/7)*(h+gap);
+      const key = iso(new Date(first.getFullYear(), first.getMonth(), n)), list = days[key];
+      if (list) await tile(list[0], x, top, w, h, 24); else box(x, top, w, h, 24, faint);
+      if (list) box(x+8, top+8, 46, 38, 19, panelFill);
+      text(String(n), x+31, top+36, 26, key > todayKey ? css('--mute') : css('--ink'), 'center');
+      if (list?.length > 1) { box(x+w-60, top+h-46, 52, 38, 19, panelFill); text(`+${list.length-1}`, x+w-34, top+h-18, 24, css('--ink'), 'center'); }
+    }
+    y = 445 + Math.ceil((lead+count)/7)*(h+gap) + 66;
+  } else {
+    const year = now.getFullYear() + offset;
+    for (let m = 0; m < 12; m++) {
+      const left = 70 + (m%3)*322, top = 385 + Math.floor(m/3)*296, cell = 296/7;
+      box(left-6, top, 308, 284, 30, panelFill);
+      text(nice(new Date(year, m, 1), { month:'long' }), left+14, top+44, 32);
+      const lead = (new Date(year, m, 1).getDay()+6) % 7, count = new Date(year, m+1, 0).getDate();
+      for (let n = 1; n <= count; n++) {
+        const slot = lead + n - 1, cx = left + (slot%7)*cell + cell/2, cy = top + 76 + Math.floor(slot/7)*36;
+        const key = iso(new Date(year, m, n)), list = days[key];
+        if (list) { g.fillStyle = deeper[CATS[list[0].cat].color]; g.beginPath(); g.arc(cx, cy, 17, 0, 7); g.fill(); }
+        text(String(n), cx, cy+7, 19, list ? '#1F1B24' : css('--mute'), 'center');
+      }
+    }
+    y = 385 + 4*296 + 58;
   }
+
+  const logged = Object.keys(days).length;
+  text(`${p.items.length} ${cat === 'all' ? `thing${p.items.length>1?'s':''}` : noun(cat, p.items.length)} on ${logged} day${logged>1?'s':''}`, 70, y, 48);
+  let px = 70; y += 26;
+  for (const [k,n] of cat === 'all' ? counts : []) {
+    font(30);
+    const part = `${n} ${noun(k,n)}`, w = g.measureText(part).width + 66;
+    if (px + w > 1010) { px = 70; y += 68; }
+    if (y + 58 > 1800) break;
+    box(px, y, w, 58, 29, panelFill);
+    g.fillStyle = deeper[CATS[k].color]; g.beginPath(); g.arc(px+26, y+29, 9, 0, 7); g.fill();
+    text(part, px+46, y+40, 30, textFor(k)); px += w + 12;
+  }
+  await showImage(c, out);
+}
+async function shareImage(p, counts, top, vibes, cat, numbers) {
+  const out = $('#out');
+  out.innerHTML = '<div class="sub">Making your image…</div>';
+  const { shots, more, cols, gap, size } = collage(p.items);
+  const used = Math.min(cols, shots.length + (more ? 1 : 0)), left = (1080 - used*size - (used-1)*gap) / 2;
+  const { c, g, font, box, fit, panelFill, tile } = await storyCanvas();
+  g.fillStyle = css('--ink'); font(40); g.fillText(recapName(cat), 70, 250); font(82); g.fillText(p.label, 70, 335);
+  for (let i = 0; i < shots.length; i++) await tile(shots[i], left + (i%cols)*(size+gap), 370 + Math.floor(i/cols)*(size+gap), size, size, size*.15);
   if (more) {
     const i = shots.length, x = left + (i%cols)*(size+gap), y = 370 + Math.floor(i/cols)*(size+gap);
     box(x,y,size,size,size*.15,panelFill); g.fillStyle = css('--ink'); font(size*.3); g.textAlign = 'center'; g.fillText(`+${more}`, x+size/2, y+size*.6); g.textAlign = 'left';
   }
   let y = 370 + Math.ceil((shots.length + (more ? 1 : 0))/cols)*(size+gap) + 50;
-  g.fillStyle = css('--ink'); font(64); g.fillText(`${p.items.length} thing${p.items.length>1?'s':''} logged`, 70, y);
+  g.fillStyle = css('--ink'); font(64); g.fillText(`${p.items.length} ${cat === 'all' ? `thing${p.items.length>1?'s':''}` : noun(cat, p.items.length)} logged`, 70, y);
   font(34); let px = 70; y += 30;
-  for (const [k,n] of counts) {
+  for (const [k,n] of cat === 'all' ? counts : []) {
     const part = `${n} ${noun(k,n)}`, w = g.measureText(part).width + 56;
     if (px + w > 1010) { px = 70; y += 82; }
     box(px,y,w,68,34,panelFill); g.fillStyle = textFor(k); g.fillText(part, px+28, y+46); px += w + 14;
   }
-  y += 88;
+  if (cat === 'all') y += 88;
+  else {
+    numbers.forEach(([label, value], i) => {
+      const x = 70 + (i%2)*478, top2 = y + Math.floor(i/2)*146;
+      box(x, top2, 462, 130, 40, panelFill);
+      g.fillStyle = css('--mute'); font(28); g.fillText(label.toUpperCase(), x+32, top2+46);
+      g.fillStyle = css('--ink'); font(40); g.fillText(fit(value, 398), x+32, top2+102);
+    });
+    y += Math.ceil(numbers.length/2)*146 + 8;
+  }
   const panel = (label, text) => { if (y + 150 > 1780) return; box(70,y,940,150,44,panelFill); g.fillStyle = css('--mute'); font(30); g.fillText(label, 110, y+52); g.fillStyle = css('--ink'); font(48); g.fillText(fit(text, 860), 110, y+116); y += 170; };
   if (top) panel('FAVOURITE', `${title(top)}  ${top.rating}/5`);
   if (vibes.length) panel('TOP VIBES', vibes.join('  '));
-  const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
-  const out = $('#out'); if (!out) return;
-  out.innerHTML = `<img class="big" style="max-height:none" src="${c.toDataURL('image/png')}" alt="Recap image"><button class="btn" id="send">Share to story or chat</button>`;
-  $('#send').onclick = async () => { if (await saveFile(new File([png], 'seeker-recap.png', { type:'image/png' }))) celebrate('Memories shared!'); };
-  out.scrollIntoView({ behavior:'smooth' });
+  if (await showImage(c, out)) out.scrollIntoView({ behavior:'smooth' });
 }
 async function saveFile(file) {
   if (navigator.canShare?.({ files:[file] })) { try { await navigator.share({ files:[file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
@@ -604,7 +733,7 @@ new MutationObserver(() => {
   });
   $('#name', view)?.setAttribute('aria-label', 'Your name');
   $('#anyvibe', view)?.setAttribute('aria-label', 'Type any emoji');
-  $$('[data-yn],[data-stage],[data-kind],[data-f],[data-wish],[data-theme-pick],[data-vibe],[data-rate]', view)
+  $$('[data-yn],[data-stage],[data-kind],[data-style],[data-f],[data-wish],[data-theme-pick],[data-vibe],[data-rate]', view)
     .forEach(b => b.setAttribute('aria-pressed', b.classList.contains('on')));
 }).observe(view, { childList:true, subtree:true, attributes:true, attributeFilter:['class'] });
 document.addEventListener('click', e => react(e.target.closest('.hero, .tile, .stat, .empty, .formbuddy')?.querySelector('svg.buddy')));
@@ -617,7 +746,7 @@ addEventListener('popstate', () => {
 $$('#nav button').forEach(b => b.onclick = () => {
   if (!mayLeave()) return;
   if (b.dataset.go === 'recap') state.recap.offset = 0;
-  state.open = null;
+  state.open = null; state.day = null;
   go(b.dataset.go);
 });
 (async () => {
