@@ -24,17 +24,17 @@ button{transition:transform .12s}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .tile{border-radius:26px;padding:16px;text-align:left;min-height:118px;display:flex;flex-direction:column;justify-content:space-between;font-weight:600;font-size:17px}
 .tile small{display:block;font-weight:600;font-size:12px;opacity:.65}
-.tile svg{width:58px;height:58px;align-self:flex-end}
+.tile .buddy{width:58px;height:58px;align-self:flex-end}
 
 .card{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);border-radius:24px;padding:10px;margin-bottom:10px}
 .thumb{width:64px;height:64px;border-radius:18px;flex:none;object-fit:cover;display:grid;place-items:center}
-.thumb svg{width:44px;height:44px}
+.thumb .buddy{width:44px;height:44px}
 .card .t{font-weight:600;line-height:1.2}
 .card .m{font-size:13px;color:var(--mute);margin-top:3px}
 .card div{min-width:0;overflow-wrap:anywhere}
 
 .hero{border-radius:28px;padding:18px;display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
-.hero svg{width:84px;height:84px;flex:none}
+.hero .buddy{width:84px;height:84px;flex:none}
 .hero b{font-size:19px}
 
 .chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0;scrollbar-width:none}
@@ -78,7 +78,7 @@ textarea{min-height:90px;resize:vertical}
 .collage{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:6px;margin:14px 0}
 .collage>*{width:100%;aspect-ratio:1;border-radius:16px;object-fit:cover;display:grid;place-items:center}
 .collage span{background:#fff!important}
-.collage svg{width:70%;height:70%}
+.collage .buddy{width:70%;height:70%}
 .pill{display:inline-block;background:#fff;border-radius:99px;padding:6px 12px;font-size:13px;font-weight:600;margin:0 4px 6px 0}
 .arrows{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-weight:600}
 .stat{border-radius:24px;padding:16px}
@@ -88,7 +88,7 @@ textarea{min-height:90px;resize:vertical}
 .bar span:nth-child(2){height:14px;border-radius:99px;background:var(--card);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:99px}
 .empty{text-align:center;color:var(--mute);padding:28px 10px}
-.empty svg{width:96px;height:96px;display:block;margin:0 auto 10px}
+.empty .buddy{width:96px;height:96px;display:block;margin:0 auto 10px}
 
 #nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);width:calc(100% - 24px);max-width:456px;background:var(--ink);color:#fff;border-radius:99px;display:flex;justify-content:space-around;align-items:center;padding:8px}
 #nav button{font-size:11px;font-weight:500;opacity:.55;min-width:52px}
@@ -126,12 +126,12 @@ button:active{transform:scale(.86);transition-duration:.08s}
 .buddy.boing,.rate .boing{animation:boing .7s ease}
 @keyframes boing{20%{transform:scale(1.22,.78)}45%{transform:scale(.85,1.2) translateY(-12px) rotate(-6deg)}70%{transform:scale(1.08,.93) rotate(4deg)}}
 .formbuddy{width:96px;height:96px;margin:4px auto -8px}
-.formbuddy svg{width:100%;height:100%}
+.formbuddy .buddy{width:100%;height:100%}
 .party{position:fixed;inset:0;pointer-events:none;z-index:9;display:grid;place-items:center}
 .party i{position:absolute;font-style:normal;font-size:var(--s);animation:burst 1.5s var(--d) cubic-bezier(.15,.8,.3,1) both}
 @keyframes burst{from{transform:translate(0,0) scale(.2)}70%{opacity:1}to{transform:translate(var(--x),calc(var(--y) + 80px)) scale(1) rotate(220deg);opacity:0}}
 .cheer{text-align:center;background:linear-gradient(150deg,#fff,#FFE6F3);border-radius:36px;padding:22px 30px;box-shadow:0 20px 50px -16px #6B4FA080;animation:cheer 2.2s both;font-weight:500;font-size:22px}
-.cheer svg{width:120px;height:120px;display:block;margin:0 auto 8px;animation:boing .7s .25s 2}
+.cheer .buddy{width:120px;height:120px;display:block;margin:0 auto 8px;animation:boing .7s .25s 2}
 @keyframes cheer{0%{opacity:0;transform:scale(.4)}18%{opacity:1;transform:scale(1.08)}28%,85%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.9)}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important}.party i{display:none}.cheer{animation:none}}
 .tile[style*="--butter"],.stat[style*="--butter"],.thumb[style*="--butter"],.pill[style*="--butter"]{background-image:linear-gradient(145deg,#FFF3BF,#FFCB8C)!important}
@@ -212,3 +212,13 @@ button.day{width:100%;min-width:0}
 .pick{position:relative;margin:10px 0 16px}
 .pick select{padding-right:44px;font-weight:500;min-height:48px}
 .pick::after{content:'⌄';position:absolute;right:18px;top:45%;transform:translateY(-50%);pointer-events:none}
+
+/* 3D picture characters */
+img.buddy{object-fit:contain}
+.hero img.buddy{width:92px;height:92px}
+
+/* dropdowns look like dropdowns (the Library and Recap ones already have an arrow) */
+select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23857d93' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 16px center!important;padding-right:42px}
+.pick select{background-image:none!important}
+input:focus,textarea:focus,select:focus{border-color:#8462D8}
+.emo{color:var(--ink)}

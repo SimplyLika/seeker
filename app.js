@@ -68,17 +68,31 @@ const BODIES = {
   flame:   g => `<path d="M52 6c4 20 32 30 32 56 0 20-15 32-34 32S16 82 16 62c0-14 8-24 16-30 0 10 4 15 10 16-4-18 2-32 10-42z" fill="${g}" stroke="${g}" stroke-width="4" stroke-linejoin="round"/>`,
   star:    g => `<path d="M50 6l13 24 27 5-19 20 4 28-25-12-25 12 4-28-19-20 27-5z" fill="${g}" stroke="${g}" stroke-width="10" stroke-linejoin="round"/>`,
 };
+/* Characters with 3D pictures (the rest are still drawn). The lilac star is used on empty screens. */
+const ART3D = ['star', 'book', 'pad', 'bell', 'note', 'popcorn', 'tv', 'pot', 'ticket', 'yarn', 'flame'];
+const artFile = (shape, tone, face) => `${shape}-${tone}${face}.webp`;
+/* recoloured pictures, used when a character sits on a box of another colour (star on empty screens, yarn and ticket on Stats) */
+const TONES = [['star', '--lilac', 'lilac-'], ['yarn', '--sky', 'blue-'], ['ticket', '--lilac', 'lilac-']];
+for (const face of Object.keys(FACES)) for (const [shape, tone] of [...ART3D.map(x => [x, '']), ...TONES.map(([x,, t]) => [x, t])]) new Image().src = artFile(shape, tone, face);
+function setFace(el, face) {
+  if (el.tagName === 'IMG') el.src = artFile(el.dataset.shape, el.dataset.tone, face);
+  else $('.face', el).innerHTML = FACES[face];
+}
 let gid = 0;
 function blob(shape, color, face = 'smile') {
+  if (ART3D.includes(shape)) { const tone = TONES.find(([x, c]) => x === shape && deeper[c] === color)?.[2] || ''; return `<img class="buddy" src="${artFile(shape, tone, face)}" data-shape="${shape}" data-tone="${tone}" alt="">`; }
   const id = 'g' + (++gid);
   return `<svg class="buddy" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".55"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>${BODIES[shape](`url(#${id})`)}<g fill="#FF6FA5" opacity=".45"><circle cx="31" cy="62" r="5"/><circle cx="69" cy="62" r="5"/></g><g class="face" fill="#2A2140">${FACES[face]}</g></svg>`;
 }
+let lastFace = 'smile';
 function react(svg, face) {
   if (!svg) return;
   const faces = ['joy','wink','wow'];
-  $('.face', svg).innerHTML = FACES[face || faces[Math.floor(Math.random()*faces.length)]];
+  /* a tap always shows a different face from the one before */
+  const choices = faces.filter(f => f !== lastFace);
+  setFace(svg, lastFace = face || choices[Math.floor(Math.random()*choices.length)]);
   svg.classList.remove('boing'); void svg.getBoundingClientRect(); svg.classList.add('boing');
-  clearTimeout(svg.reset); svg.reset = setTimeout(() => $('.face', svg).innerHTML = FACES.smile, 1400);
+  clearTimeout(svg.reset); svg.reset = setTimeout(() => setFace(svg, 'smile'), 1400);
 }
 function celebrate(message, shape = 'star') {
   $('.party')?.remove();
@@ -91,6 +105,9 @@ function celebrate(message, shape = 'star') {
   document.body.append(box);
   setTimeout(() => box.remove(), 2200);
 }
+/* calendar dots: the box colour, nudged where two categories share one, so each can be told apart */
+const DOT = { outings:'#C97FDB', cooking:'#F9746A', workouts:'#4FBF95' };
+const dot = k => DOT[k] || deeper[CATS[k].color];
 const deeper = { '--butter':'#F6BE2C','--pink':'#EE8FC0','--sky':'#7FB8EC','--sage':'#9CCB62','--peach':'#FF9F66','--lilac':'#A58BEA' };
 
 const warm = { '#F6BE2C':'#FF9E7D', '#EE8FC0':'#B99BF5', '#7FB8EC':'#B69CF2', '#9CCB62':'#5CCBC0', '#FF9F66':'#F77FB0', '#A58BEA':'#F49AC8' };
@@ -155,6 +172,11 @@ const expandable = e => `<div class="entry ${state.open === e.id ? 'open' : ''}"
   <div class="details">${entryBody(e)}
     <div class="actions">${DONE.includes(e.stage) ? '' : `<button class="chip on" data-done="${esc(e.id)}">✅ Mark as ${doneStage(e.cat).toLowerCase()}</button>`}<button class="chip ${e.fav?'on':''}" data-fav="${esc(e.id)}">${favLabel(e)}</button><button class="chip" data-edit="${esc(e.id)}">✏️ Edit</button><button class="chip" data-del="${esc(e.id)}">🗑️ Delete</button></div>
   </div></div>`;
+function markDone(e, from) {
+  const d = structuredClone(e); d.stage = doneStage(d.cat); d.date = iso(new Date());
+  go('form', { draft: d, from });
+  toast('Add a rating if you like, then Save');
+}
 /* Re-draw the home page without losing your place. */
 function refreshList() { const y = scrollY; SCREENS[state.screen](); scrollTo(0, y); }
 function wireExpand() {
@@ -168,11 +190,7 @@ function wireExpand() {
   });
   const find = id => entries.find(x => x.id === id);
   click('[data-edit]', el => go('form', { draft: structuredClone(find(el.dataset.edit)), from: state.screen }));
-  click('[data-done]', el => {
-    const d = structuredClone(find(el.dataset.done)), from = state.screen;
-    go('form', { draft: d, from });
-    d.stage = doneStage(d.cat); d.date = iso(new Date()); renderForm();
-  });
+  click('[data-done]', el => markDone(find(el.dataset.done), state.screen));
   click('[data-fav]', async el => {
     const e = find(el.dataset.fav); e.fav = !e.fav;
     await tx('entries','readwrite', s => s.put(e)); refreshList();
@@ -190,7 +208,7 @@ const empty = msg => `<div class="empty">${blob('star', deeper['--lilac'])}${msg
 /* ---------- Periods ---------- */
 function period(kind, offset = 0) {
   const now = new Date(); let start, end, label;
-  if (kind === 'week') { start = addDays(monday(now), offset*7); end = addDays(start, 6); label = `${nice(start)} – ${nice(end)}`; }
+  if (kind === 'week') { start = addDays(monday(now), offset*7); end = addDays(start, 6); label = `${nice(start)} – ${nice(end)} ${end.getFullYear()}`; }
   else if (kind === 'month') { start = new Date(now.getFullYear(), now.getMonth()+offset, 1); end = new Date(start.getFullYear(), start.getMonth()+1, 0); label = nice(start, { month:'long', year:'numeric' }); }
   else { start = new Date(now.getFullYear()+offset, 0, 1); end = new Date(start.getFullYear(), 11, 31); label = String(start.getFullYear()); }
   const a = iso(start), b = iso(end);
@@ -250,11 +268,15 @@ function go(screen, extra = {}) {
   SCREENS[screen](); scrollTo(0,0);
 }
 const click = (sel, fn) => $$(sel, view).forEach(el => el.onclick = () => fn(el));
+/* headings are filled with a gradient, which would turn emoji into flat shapes */
+const emo = html => html.replace(/(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*)/gu, '<span class="emo">$&</span>');
 const periodChips = cur => `<div class="chips" style="margin-top:14px">${['week','month','year'].map(k => `<button class="chip ${k===cur?'on':''}" data-kind="${k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`;
 
 const MONTH = 30 * 864e5;
 let goalsShut = false;
 try { goalsShut = localStorage.getItem('seeker-goals-shut') === '1'; } catch {}
+let doingShut = false;
+try { doingShut = localStorage.getItem('seeker-doing-shut') === '1'; } catch {}
 const backupDue = () => { const real = entries.filter(e => !e.sample); return real.length > 0 && Date.now() - (lastBackup || Math.min(...real.map(e => e.created || Date.now()))) > MONTH; };
 async function removeSamples() { await tx('entries','readwrite', s => entries.filter(e => e.sample).forEach(e => s.delete(e.id))); await reload(); toast('Samples removed'); go('home'); }
 
@@ -269,17 +291,18 @@ const SCREENS = {
     const dayName = nice(parse(picked), { weekday:'long' });
     const count = period('week').items.length;
     view.innerHTML = `
-      <div class="head"><div><h1>Hi, ${esc(userName || 'Seeker')}!</h1><div class="sub">${nice(today, { weekday:'long', day:'numeric', month:'long' })}</div></div>
+      <div class="head"><div><h1>Hi, ${emo(esc(userName || 'Seeker'))}!</h1><div class="sub">${nice(today, { weekday:'long', day:'numeric', month:'long' })}</div></div>
         <button class="round" id="settings" aria-label="Settings">⚙️</button></div>
       ${entries.some(e => e.sample) ? '<button class="notice" id="nosamples">Sample entries are showing. Tap to remove them.</button>' : ''}
       ${backupDue() ? '<button class="notice" id="backupnow">It has been a while. Tap to save a backup.</button>' : ''}
       <div class="week">${week.map(d => `<button class="day ${iso(d)===todayKey?'today':''} ${iso(d)===picked?'sel':''} ${logged.has(iso(d))?'has':''}" data-day="${iso(d)}" aria-pressed="${iso(d)===picked}" aria-label="${nice(d,{weekday:'long',day:'numeric',month:'long'})}" ${iso(d)>todayKey?'disabled':''}>${nice(d,{weekday:'narrow'})}<b>${d.getDate()}</b><i></i></button>`).join('')}</div>
       <div class="hero"><div><b>${count ? `${count} thing${count>1?'s':''} this week` : 'A fresh week!'}</b><div style="font-size:14px;margin-top:4px">${esc(topVibes(period('week').items).join(' ')) || 'What will you find?'}</div></div>${blob('star', deeper['--butter'])}</div>
-      ${doing.length ? `<h2>In progress</h2>${doing.map(expandable).join('')}` : ''}
+      ${doing.length ? `<h2><button id="doingtoggle" class="fold" aria-expanded="${!doingShut}">In progress ${doingShut ? '⌄' : '⌃'}</button></h2>${doingShut ? '' : doing.map(expandable).join('')}` : ''}
       <div class="head"><h2><button id="goaltoggle" class="fold" aria-expanded="${!goalsShut}">Goals ${goalsShut ? '⌄' : '⌃'}</button></h2><button class="chip" id="goals">${goals.length ? 'Edit' : '＋ Add a goal'}</button></div>
       ${goalsShut ? '' : goals.length ? goals.map(goalProgress).map(g => `<div class="bar"><span>${CATS[g.cat].name}</span><span><i style="width:${Math.min(100, g.done/g.target*100)}%;background:${barFill(deeper[CATS[g.cat].color])}"></i></span><span>${g.done}/${g.target}</span></div><div class="sub" style="margin:-4px 0 10px">this ${g.period}</div>`).join('') : '<div class="sub">No goals yet.</div>'}
-      <h2>${picked === todayKey ? "Today's" : dayName + "'s"} finds</h2>${finds.length ? finds.map(expandable).join('') : empty(picked === todayKey ? 'Nothing logged today yet.<br>Tap ＋ to add a memory.' : `Nothing logged on ${dayName}.`)}`;
+      <h2>${picked === todayKey ? "Today's" : dayName + "'s"} finds</h2>${finds.length ? finds.map(expandable).join('') : empty(picked === todayKey ? 'Nothing logged today yet.<br>Tap ＋ to add a memory.' : `Nothing logged on ${dayName}.<br>Tap ＋ to add a memory.`)}`;
     click('[data-day]', el => { state.day = el.dataset.day; state.open = null; refreshList(); });
+    if ($('#doingtoggle')) $('#doingtoggle').onclick = () => { doingShut = !doingShut; try { localStorage.setItem('seeker-doing-shut', doingShut ? '1' : ''); } catch {} refreshList(); };
     $('#goaltoggle').onclick = () => { goalsShut = !goalsShut; try { localStorage.setItem('seeker-goals-shut', goalsShut ? '1' : ''); } catch {} refreshList(); };
     $('#settings').onclick = () => go('settings');
     if ($('#nosamples')) $('#nosamples').onclick = removeSamples;
@@ -289,7 +312,7 @@ const SCREENS = {
   },
 
   add() {
-    view.innerHTML = `<h1>What did you do?</h1><div class="sub">Pick a category</div><div class="grid" style="margin-top:16px">${Object.entries(CATS).map(([k,c]) =>
+    view.innerHTML = `<h1>What did you do?</h1><div class="sub">${pickedDay() === iso(new Date()) ? 'Pick a category' : `Logging for ${nice(parse(pickedDay()), { weekday:'long', day:'numeric', month:'long' })}`}</div><div class="grid" style="margin-top:16px">${Object.entries(CATS).map(([k,c]) =>
       `<button class="tile" data-cat="${k}" style="background:var(${c.color})">${blob(c.shape, deeper[c.color])}<span>${c.name}</span></button>`).join('')}</div>`;
     click('[data-cat]', el => setTimeout(() => { if (state.screen === 'add') go('form', { draft: newDraft(el.dataset.cat), from:'add' }); }, 280));
   },
@@ -301,12 +324,14 @@ const SCREENS = {
     const c = CATS[e.cat];
     view.innerHTML = `
       <div class="head"><button class="round" id="back" aria-label="Back">←</button><div><button class="chip ${e.fav?'on':''}" id="fav">${e.fav ? '💝 Favourite' : '🤍 Favourite'}</button> <button class="chip" id="edit">Edit</button></div></div>
-      <h1 style="margin-top:14px">${esc(title(e))}</h1><div class="sub">${c.one} · ${e.stage} · ${nice(parse(e.date), { day:'numeric', month:'long', year:'numeric' })}</div>
+      <h1 style="margin-top:14px">${emo(esc(title(e)))}</h1><div class="sub">${c.one} · ${e.stage} · ${nice(parse(e.date), { day:'numeric', month:'long', year:'numeric' })}</div>
       <div style="font-size:26px;margin-top:8px">${marks(e)}</div><div style="font-size:30px">${esc((e.vibes||[]).join(' '))}</div>
       ${entryBody(e)}
+      ${DONE.includes(e.stage) ? '' : `<button class="btn" id="mark">✅ Mark as ${doneStage(e.cat).toLowerCase()}</button>`}
       <button class="btn light" id="del">Delete entry</button>`;
     $('#fav').onclick = async () => { e.fav = !e.fav; await tx('entries','readwrite', s => s.put(e)); SCREENS.detail(); if (e.fav) celebrate('A new favourite!'); };
     $('#back').onclick = () => go('home');
+    if ($('#mark')) $('#mark').onclick = () => markDone(e, 'detail');
     $('#edit').onclick = () => go('form', { draft: structuredClone(e), from:'detail' });
     $('#del').onclick = async () => { if (!confirm(`Delete "${e.title}"? This can't be undone.`)) return; await tx('entries','readwrite', s => s.delete(e.id)); await reload(); go('library'); };
   },
@@ -337,7 +362,7 @@ const SCREENS = {
       ${catSelect('Everything', cat)}
       <div class="chips">${[['summary','Summary'],['calendar','Calendar']].map(([k,n]) => `<button class="chip ${k===style?'on':''}" data-style="${k}">${n}</button>`).join('')}</div>
       <div class="arrows"><button class="round" id="prev" aria-label="Previous">‹</button><span>${p.label}</span><button class="round" id="next" aria-label="Next" ${offset >= 0 ? 'disabled' : ''}>›</button></div>
-      ${!p.items.length ? empty(cat === 'all' ? 'No memories in this one yet.' : `No ${noun(cat, 2)} in this one yet.`) : calendar ? '<div id="out"></div>' : `
+      ${!p.items.length ? empty(cat === 'all' ? `No memories ${offset ? 'logged then' : 'in this one yet'}.` : `No ${noun(cat, 2)} ${offset ? 'logged then' : 'in this one yet'}.`) : calendar ? '<div id="out"></div>' : `
       <div class="snap"><b>${esc(recapName(cat))}</b><h1>${p.label}</h1>
         <div class="collage" style="--cols:${cols}">${shots.map(e => cover(e) ? `<img src="${esc(cover(e))}" alt="">` : `<span style="background:var(${CATS[e.cat].color})">${blob(CATS[e.cat].shape, deeper[CATS[e.cat].color])}</span>`).join('')}${more ? `<span class="more">+${more}</span>` : ''}</div>
         <h2 style="margin-top:0">${p.items.length} ${cat === 'all' ? `thing${p.items.length>1?'s':''}` : noun(cat, p.items.length)} logged</h2>
@@ -412,7 +437,7 @@ const SCREENS = {
       <button class="btn light" id="sample">${samples ? 'Remove sample entries' : 'Add sample entries'}</button>
       <h2>Your privacy</h2><div class="kv">Your entries, photos and goals are stored in this browser on this phone. Seeker has no accounts, ads or tracking.
 Some things do go online: the app is downloaded from its web host, fonts come from Google, and "Fill in details" sends the title you type to Open Library, TVmaze, Apple or Wikipedia and fetches their pictures. Those services can see your phone's internet address.
-A backup file is not locked with a password, so keep it somewhere private. Before sharing a recap, check you're happy for people to see its photos.</div>
+A backup file is not locked with a password, so keep it somewhere private. Before sharing a recap, check you're happy for people to see your name, titles and photos in it.</div>
       <button class="btn light" id="wipe">Delete all my data</button>
       <h2>Credits</h2><div class="sub">Books from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. TV from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>. Songs from the iTunes Search API. Films from <a href="https://en.wikipedia.org" target="_blank" rel="noopener">Wikipedia</a>. Covers and artwork belong to their owners.</div>`;
     $('#wipe').onclick = async () => {
@@ -434,9 +459,11 @@ A backup file is not locked with a password, so keep it somewhere private. Befor
 };
 
 /* ---------- Entry form ---------- */
+/* The day chosen on Home, if it is an earlier one; otherwise today. */
+const pickedDay = () => state.day && state.day < iso(new Date()) ? state.day : iso(new Date());
 function newDraft(cat) {
   const c = CATS[cat];
-  return { id: uid(), cat, title:'', stage: c.stages.find(s => DONE.includes(s)), date: iso(new Date()), rating:0, vibes:[], photos:[], created: Date.now() };
+  return { id: uid(), cat, title:'', stage: c.stages.find(s => DONE.includes(s)), date: pickedDay(), rating:0, vibes:[], photos:[], created: Date.now() };
 }
 const PROVIDER = { movies:'Wikipedia', books:'Open Library', tv:'TVmaze', music:'Apple' };
 const SEARCH = {
@@ -480,16 +507,19 @@ function renderForm() {
     ${c.fields.map(field).join('')}
     <button class="btn" id="save">Save</button>`;
 
-  const redraw = () => { const y = scrollY; renderForm(); scrollTo(0,y); };
+  const redraw = () => {
+    const y = scrollY, was = [...(document.activeElement?.attributes || [])].filter(a => /^data-(rate|stage|yn|v|vibe)$/.test(a.name)).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+    renderForm(); scrollTo(0,y); if (was) $(was, view)?.focus({ preventScroll:true });
+  };
   $$('[data-k]', view).forEach(el => el.oninput = () => d[el.dataset.k] = el.value);
   $$('[data-cap]', view).forEach(el => el.oninput = () => d.photos[el.dataset.cap].caption = el.value);
   click('[data-stage]', el => { if (DONE.includes(el.dataset.stage) && !DONE.includes(d.stage)) d.date = iso(new Date()); d.stage = el.dataset.stage; redraw(); });
-  click('[data-rate]', el => { d.rating = d.rating === +el.dataset.rate ? 0 : +el.dataset.rate; redraw(); react($('.formbuddy svg', view), d.rating >= 4 ? 'joy' : d.rating ? 'wink' : 'smile'); $$('.rate .on', view).pop()?.classList.add('boing'); });
+  click('[data-rate]', el => { d.rating = d.rating === +el.dataset.rate ? 0 : +el.dataset.rate; redraw(); react($('.formbuddy .buddy', view), d.rating >= 4 ? 'joy' : d.rating ? 'wink' : 'smile'); $$('.rate .on', view).pop()?.classList.add('boing'); });
   click('[data-yn]', el => { d[el.dataset.yn] = d[el.dataset.yn] === el.dataset.v ? '' : el.dataset.v; redraw(); });
   click('[data-vibe]', el => {
     const v = el.dataset.vibe, i = d.vibes.indexOf(v);
     if (i >= 0) d.vibes.splice(i,1); else if (d.vibes.length < 3) d.vibes.push(v); else return toast('Three vibes max');
-    el.classList.toggle('on'); react($('.formbuddy svg', view));
+    el.classList.toggle('on'); react($('.formbuddy .buddy', view));
   });
   $('#anyvibe').oninput = ev => {
     if (ev.isComposing) return;
@@ -525,6 +555,8 @@ function renderForm() {
     if (!d.title.trim()) { const t = $('[data-k=title]', view); t.scrollIntoView({ block:'center' }); t.focus(); return toast('Give it a title first'); }
     if (!d.date) return toast('Pick a date');
     if (d.date > iso(new Date())) return toast("That date hasn't happened yet");
+    const negative = CATS[d.cat].fields.find(x => x.type === 'number' && d[x.key] && !(Number(d[x.key]) >= 0));
+    if (negative) return toast(`${negative.label} can't be less than 0`);
     d.title = d.title.trim(); delete d.sample;
     try { await tx('entries','readwrite', s => s.put(d)); } catch { return toast("Couldn't save. Storage may be full."); }
     await reload(); formStart = JSON.stringify(d);
@@ -558,7 +590,8 @@ async function storyCanvas() {
   g.fillStyle = sky; g.fillRect(0,0,1080,1920);
   /* an entry's photo, or its category character, cropped into a rounded tile */
   const tile = async (e, x, y, w, h, r) => {
-    const im = cover(e) ? await loadImg(cover(e)) : await loadImg('data:image/svg+xml,' + encodeURIComponent(blob(CATS[e.cat].shape, deeper[CATS[e.cat].color]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"')));
+    const shape = CATS[e.cat].shape;
+    const im = await loadImg(cover(e) || (ART3D.includes(shape) ? artFile(shape, '', 'smile') : 'data:image/svg+xml,' + encodeURIComponent(blob(shape, deeper[CATS[e.cat].color]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"'))));
     g.save(); g.beginPath(); g.roundRect(x,y,w,h,r); g.clip();
     if (cover(e)) { const k = Math.max(w/im.width, h/im.height), sw = w/k, sh = h/k; g.drawImage(im, (im.width-sw)/2, (im.height-sh)/2, sw, sh, x, y, w, h); }
     else { g.fillStyle = panelFill; g.fillRect(x,y,w,h); const m = Math.min(w,h)*2/3; g.drawImage(im, x+(w-m)/2, y+(h-m)/2, m, m); }
@@ -566,10 +599,11 @@ async function storyCanvas() {
   };
   return { c, g, font, box, fit, panelFill, tile };
 }
-async function showImage(c, out) {
+async function showImage(c, out, alt = 'Recap image') {
   const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
   if (!out.isConnected) return false;
-  out.innerHTML = `<img class="big" style="max-height:none" src="${c.toDataURL('image/png')}" alt="Recap image"><button class="btn" id="send">Share to story or chat</button>`;
+  out.innerHTML = `<img class="big" style="max-height:none" src="${c.toDataURL('image/png')}" alt=""><button class="btn" id="send">Share to story or chat</button>`;
+  $('img', out).alt = alt;
   $('#send').onclick = async () => { if (await saveFile(new File([png], 'seeker-recap.png', { type:'image/png' }))) celebrate('Memories shared!'); };
   return true;
 }
@@ -588,16 +622,16 @@ async function calendarImage(p, counts, cat, kind, offset) {
   if (kind === 'week') {
     const start = addDays(monday(now), offset*7);
     for (let i = 0; i < 7; i++) {
-      const d = addDays(start, i), list = days[iso(d)] || [], top = 385 + i*172;
-      box(70, top, 940, 158, 36, list.length ? panelFill : faint);
-      text(nice(d, { weekday:'short' }).toUpperCase(), 135, top+56, 28, css('--mute'), 'center');
-      text(String(d.getDate()), 135, top+120, 58, css('--ink'), 'center');
+      const d = addDays(start, i), list = days[iso(d)] || [], top = 385 + i*160;
+      box(70, top, 940, 148, 36, list.length ? panelFill : faint);
+      text(nice(d, { weekday:'short' }).toUpperCase(), 135, top+52, 28, css('--mute'), 'center');
+      text(String(d.getDate()), 135, top+112, 58, css('--ink'), 'center');
       const shown = list.slice(0, list.length > 5 ? 4 : 5);
-      for (let j = 0; j < shown.length; j++) await tile(shown[j], 210 + j*(list.length === 1 ? 0 : 144), top+14, 130, 130, 26);
-      if (list.length === 1) { font(38); text(fit(title(list[0]), 620), 362, top+92, 38); }
-      if (list.length > 5) text(`+${list.length-4}`, 850, top+94, 44);
+      for (let j = 0; j < shown.length; j++) await tile(shown[j], 210 + j*(list.length === 1 ? 0 : 144), top+9, 130, 130, 26);
+      if (list.length === 1) { font(38); text(fit(title(list[0]), 620), 362, top+87, 38); }
+      if (list.length > 5) text(`+${list.length-4}`, 850, top+89, 44);
     }
-    y = 385 + 7*172 + 60;
+    y = 385 + 7*160 + 55;
   } else if (kind === 'month') {
     const first = new Date(now.getFullYear(), now.getMonth()+offset, 1), count = new Date(first.getFullYear(), first.getMonth()+1, 0).getDate();
     const lead = (first.getDay()+6) % 7, w = 126, gap = 9.66, h = 166;
@@ -614,18 +648,19 @@ async function calendarImage(p, counts, cat, kind, offset) {
   } else {
     const year = now.getFullYear() + offset;
     for (let m = 0; m < 12; m++) {
-      const left = 70 + (m%3)*322, top = 385 + Math.floor(m/3)*296, cell = 296/7;
-      box(left-6, top, 308, 284, 30, panelFill);
+      const left = 70 + (m%3)*322, top = 385 + Math.floor(m/3)*284, cell = 296/7;
+      box(left-6, top, 308, 272, 30, panelFill);
       text(nice(new Date(year, m, 1), { month:'long' }), left+14, top+44, 32);
       const lead = (new Date(year, m, 1).getDay()+6) % 7, count = new Date(year, m+1, 0).getDate();
       for (let n = 1; n <= count; n++) {
-        const slot = lead + n - 1, cx = left + (slot%7)*cell + cell/2, cy = top + 76 + Math.floor(slot/7)*36;
+        const slot = lead + n - 1, cx = left + (slot%7)*cell + cell/2, cy = top + 76 + Math.floor(slot/7)*35;
         const key = iso(new Date(year, m, n)), list = days[key];
-        if (list) { g.fillStyle = deeper[CATS[list[0].cat].color]; g.beginPath(); g.arc(cx, cy, 17, 0, 7); g.fill(); }
+        if (list) { const colours = [...new Set(list.map(e => dot(e.cat)))], slice = Math.PI*2/colours.length;
+          colours.forEach((col, i) => { g.fillStyle = col; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, 17, i*slice - Math.PI/2, (i+1)*slice - Math.PI/2); g.fill(); }); }
         text(String(n), cx, cy+7, 19, list ? '#1F1B24' : css('--mute'), 'center');
       }
     }
-    y = 385 + 4*296 + 58;
+    y = 385 + 4*284 + 40;
   }
 
   const logged = Object.keys(days).length;
@@ -637,10 +672,11 @@ async function calendarImage(p, counts, cat, kind, offset) {
     if (px + w > 1010) { px = 70; y += 68; }
     if (y + 58 > 1800) break;
     box(px, y, w, 58, 29, panelFill);
-    g.fillStyle = deeper[CATS[k].color]; g.beginPath(); g.arc(px+26, y+29, 9, 0, 7); g.fill();
+    g.fillStyle = dot(k); g.beginPath(); g.arc(px+26, y+29, 9, 0, 7); g.fill();
     text(part, px+46, y+40, 30, textFor(k)); px += w + 12;
   }
-  await showImage(c, out);
+  const described = Object.keys(days).sort().map(k => `${nice(parse(k))}: ${days[k].map(title).join(', ')}`).join('. ');
+  await showImage(c, out, `${recapName(cat)} calendar, ${p.label}. ${described}`);
 }
 async function shareImage(p, counts, top, vibes, cat, numbers) {
   const out = $('#out');
@@ -697,9 +733,12 @@ async function importBackup(file) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'seeker' || !Array.isArray(data.entries)) throw 0;
+    if (data.version > 1) return toast('That backup is from a newer Seeker');
     const good = data.entries.filter(okEntry).map(e => ({ ...e, rating: Math.min(5, Math.max(0, Math.floor(e.rating) || 0)), fav: e.fav === true, vibes: emojisIn((e.vibes||[]).join('')).slice(0,3), photos: (e.photos||[]).filter(okPhoto) }));
+    const skipped = data.entries.length - good.length;
+    if (skipped && !good.length) return toast("Couldn't read any entries in that file");
     const clashes = good.filter(x => entries.some(e => e.id === x.id)).length;
-    if (!confirm(`Import ${good.length} entries?${clashes ? ` ${clashes} already here will be replaced by the backup's version.` : ''} Goals and name in the backup replace yours.`)) return;
+    if (!confirm(`Add ${good.length} entries from this backup?${clashes ? ` ${clashes} already here will be replaced by the backup's version.` : ''}${skipped ? ` ${skipped} can't be read and will be left out.` : ''} Goals and name in the backup replace yours.`)) return;
     await tx('entries','readwrite', s => good.forEach(e => s.put(e)));
     const g = (data.goals||[]).filter(x => CATS[x.cat] && x.target >= 1 && ['week','month','year'].includes(x.period)).map(x => ({ cat:x.cat, target:Math.floor(x.target), period:x.period }));
     if (g.length) await tx('meta','readwrite', s => s.put(g,'goals'));
@@ -736,7 +775,7 @@ new MutationObserver(() => {
   $$('[data-yn],[data-stage],[data-kind],[data-style],[data-f],[data-wish],[data-theme-pick],[data-vibe],[data-rate]', view)
     .forEach(b => b.setAttribute('aria-pressed', b.classList.contains('on')));
 }).observe(view, { childList:true, subtree:true, attributes:true, attributeFilter:['class'] });
-document.addEventListener('click', e => react(e.target.closest('.hero, .tile, .stat, .empty, .formbuddy')?.querySelector('svg.buddy')));
+document.addEventListener('click', e => react(e.target.closest('.hero, .tile, .stat, .empty, .formbuddy')?.querySelector('.buddy')));
 /* The phone's own back button or swipe goes back inside the app. */
 addEventListener('popstate', () => {
   if (state.screen === 'home') return;
@@ -746,7 +785,7 @@ addEventListener('popstate', () => {
 $$('#nav button').forEach(b => b.onclick = () => {
   if (!mayLeave()) return;
   if (b.dataset.go === 'recap') state.recap.offset = 0;
-  state.open = null; state.day = null;
+  state.open = null; if (b.dataset.go !== 'add') state.day = null;
   go(b.dataset.go);
 });
 (async () => {
